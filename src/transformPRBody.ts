@@ -170,7 +170,7 @@ function sanitizeTitleForMarkdown(title: string): string {
  * @param text The text to search for Asana URLs
  * @returns Array of Asana URLs
  */
-function collectAllAsanaUrls(text: string): string[] {
+export function collectAllAsanaUrls(text: string): string[] {
   const asanaUrlRegex = /https:\/\/app\.asana\.com\/[^\s<>"()]+/g;
   const matches = [...text.matchAll(asanaUrlRegex)];
   return matches.map((match) => match[0]);

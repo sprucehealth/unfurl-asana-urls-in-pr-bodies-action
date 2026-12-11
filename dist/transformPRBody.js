@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.transformPRBody = void 0;
+exports.collectAllAsanaUrls = exports.transformPRBody = void 0;
 const getAsanaTaskGIDsFromText_1 = require("./getAsanaTaskGIDsFromText");
 /**
  * Transforms a PR body by unfurling Asana URLs into markdown links with task titles
@@ -137,3 +137,4 @@ function collectAllAsanaUrls(text) {
     const matches = [...text.matchAll(asanaUrlRegex)];
     return matches.map((match) => match[0]);
 }
+exports.collectAllAsanaUrls = collectAllAsanaUrls;
