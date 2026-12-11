@@ -60,64 +60,56 @@ export async function transformPRBody(
   for (let i = 0; i < lines.length; i++) {
     let line = lines[i];
 
-    // First, handle existing markdown links with Asana URLs
-    const markdownRegex = /\[([^\]]+)\]\((https:\/\/app\.asana\.com\/[^)]+)\)/g;
-    let markdownMatches = [...line.matchAll(markdownRegex)];
+    // A reference definition (`[label]: url`) is never rewritten: its destination must stay a URL.
+    if (/^ {0,3}\[[^\]]*\]:/.test(line)) {
+      continue;
+    }
 
-    for (const match of markdownMatches) {
-      const [fullMatch, linkText, asanaUrl] = match;
-
-      if (taskInfoMap.has(asanaUrl)) {
-        const taskInfo = taskInfoMap.get(asanaUrl)!;
-
-        // If the link text already matches the task title or contains nested brackets, preserve it
-        if (
-          linkText === taskInfo.title ||
-          linkText === taskInfo.safeTitle ||
-          linkText.includes('[')
-        ) {
-          // Just count it as processed, but don't modify
-          replacementCount++;
-        } else {
-          // Otherwise update to the safe title
-          const newLink = `[${taskInfo.safeTitle}](${asanaUrl})`;
-          line = line.replace(fullMatch, newLink);
-          replacementCount++;
-        }
+    // First, handle existing markdown links with Asana URLs. Links are found with balanced
+    // brackets, so a label like `Validate "[Web] Title"` is one link. Only a link whose label has
+    // no brackets is relabelled; the others are left exactly as written.
+    const links = findInlineLinks(line);
+    for (const link of [...links].reverse()) {
+      const taskInfo = taskInfoMap.get(link.url);
+      if (!taskInfo) {
+        continue;
+      }
+      replacementCount++;
+      if (
+        link.label !== taskInfo.title &&
+        link.label !== taskInfo.safeTitle &&
+        !link.label.includes('[') &&
+        !link.label.includes(']')
+      ) {
+        line = `${line.substring(0, link.start)}[${taskInfo.safeTitle}](${link.url})${line.substring(link.end)}`;
       }
     }
 
     // Then, handle plain URLs (making sure not to match URLs within markdown links)
     // We need to re-check what's in the line after above replacements
     const updatedLine = line;
-    const markdownIndices = findMarkdownLinkIndices(updatedLine);
+    const markdownIndices = findInlineLinks(updatedLine);
 
-    for (const [url, taskInfo] of taskInfoMap.entries()) {
-      let startIndex = 0;
-      let urlIndex: number;
+    // Collect the exact URL spans on the line (a URL ends at whitespace or a bracket, so one URL
+    // that is a prefix of another is never matched inside it), then replace each span once, from
+    // right to left so earlier offsets stay valid.
+    const spans = [
+      ...updatedLine.matchAll(/https:\/\/app\.asana\.com\/[^\s<>"()|]*[^\s<>"().,;:!?…|]/g),
+    ]
+      .map((match) => ({ url: match[0], start: match.index as number }))
+      .filter(
+        ({ url, start }) =>
+          taskInfoMap.has(url) &&
+          updatedLine[start - 1] !== '<' &&
+          !markdownIndices.some((range) => start >= range.start && start + url.length <= range.end)
+      );
 
-      // Find all occurrences of this URL in the line
-      while ((urlIndex = updatedLine.indexOf(url, startIndex)) !== -1) {
-        // Check if this URL is already within a markdown link
-        const isInMarkdownLink = markdownIndices.some(
-          (range) => urlIndex >= range.start && urlIndex + url.length <= range.end
-        );
-
-        if (!isInMarkdownLink) {
-          // This is a plain URL, convert it to a markdown link
-          const newLink = `[${taskInfo.safeTitle}](${url})`;
-          const before = updatedLine.substring(0, urlIndex);
-          const after = updatedLine.substring(urlIndex + url.length);
-          line = before + newLink + after;
-          replacementCount++;
-
-          // Update the search position for next iteration
-          startIndex = urlIndex + newLink.length;
-        } else {
-          // Skip this occurrence and continue searching after it
-          startIndex = urlIndex + url.length;
-        }
-      }
+    for (const { url, start } of spans.reverse()) {
+      const taskInfo = taskInfoMap.get(url)!;
+      line = `${line.substring(0, start)}[${taskInfo.safeTitle}](${url})${line.substring(
+        start + url.length
+      )}`;
+      replacementCount++;
     }
 
     // Update the line in the array
@@ -134,24 +126,70 @@ export async function transformPRBody(
   };
 }
 
+interface InlineLink {
+  start: number;
+  end: number;
+  label: string;
+  url: string;
+}
+
 /**
- * Finds indices of all markdown links in a string
- * @param text String to search
- * @returns Array of ranges for markdown links
+ * Finds inline markdown links (`[label](url)`) on one line. The label may contain balanced
+ * square brackets, e.g. `[Validate "[Web] Title"](url)`.
  */
-function findMarkdownLinkIndices(text: string): Array<{ start: number; end: number }> {
-  const markdownRegex = /\[([^\]]+)\]\(([^)]+)\)/g;
-  const indices: Array<{ start: number; end: number }> = [];
-
-  let match;
-  while ((match = markdownRegex.exec(text)) !== null) {
-    indices.push({
-      start: match.index,
-      end: match.index + match[0].length,
+function findInlineLinks(line: string): InlineLink[] {
+  const links: InlineLink[] = [];
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] !== '[' || line[i - 1] === '\\') {
+      i++;
+      continue;
+    }
+    let depth = 0;
+    let labelEnd = -1;
+    for (let j = i; j < line.length; j++) {
+      if (line[j] === '\\') {
+        j++;
+      } else if (line[j] === '[') {
+        depth++;
+      } else if (line[j] === ']') {
+        depth--;
+        if (depth === 0) {
+          labelEnd = j;
+          break;
+        }
+      }
+    }
+    if (labelEnd === -1 || line[labelEnd + 1] !== '(') {
+      i++;
+      continue;
+    }
+    let parenDepth = 0;
+    let urlEnd = -1;
+    for (let j = labelEnd + 1; j < line.length; j++) {
+      if (line[j] === '(') {
+        parenDepth++;
+      } else if (line[j] === ')') {
+        parenDepth--;
+        if (parenDepth === 0) {
+          urlEnd = j;
+          break;
+        }
+      }
+    }
+    if (urlEnd === -1) {
+      i++;
+      continue;
+    }
+    links.push({
+      start: i,
+      end: urlEnd + 1,
+      label: line.substring(i + 1, labelEnd),
+      url: line.substring(labelEnd + 2, urlEnd),
     });
+    i = urlEnd + 1;
   }
-
-  return indices;
+  return links;
 }
 
 /**
@@ -170,8 +208,8 @@ function sanitizeTitleForMarkdown(title: string): string {
  * @param text The text to search for Asana URLs
  * @returns Array of Asana URLs
  */
-function collectAllAsanaUrls(text: string): string[] {
-  const asanaUrlRegex = /https:\/\/app\.asana\.com\/[^\s<>"()]+/g;
+export function collectAllAsanaUrls(text: string): string[] {
+  const asanaUrlRegex = /https:\/\/app\.asana\.com\/[^\s<>"()|]*[^\s<>"().,;:!?…|]/g;
   const matches = [...text.matchAll(asanaUrlRegex)];
   return matches.map((match) => match[0]);
 }
