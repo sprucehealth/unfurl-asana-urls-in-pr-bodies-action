@@ -95,7 +95,9 @@ export async function transformPRBody(
     // Collect the exact URL spans on the line (a URL ends at whitespace or a bracket, so one URL
     // that is a prefix of another is never matched inside it), then replace each span once, from
     // right to left so earlier offsets stay valid.
-    const spans = [...updatedLine.matchAll(/https:\/\/app\.asana\.com\/[^\s<>"()]+/g)]
+    const spans = [
+      ...updatedLine.matchAll(/https:\/\/app\.asana\.com\/[^\s<>"()]*[^\s<>"().,;:!?]/g),
+    ]
       .map((match) => ({ url: match[0], start: match.index as number }))
       .filter(
         ({ url, start }) =>
@@ -162,7 +164,7 @@ function sanitizeTitleForMarkdown(title: string): string {
  * @returns Array of Asana URLs
  */
 export function collectAllAsanaUrls(text: string): string[] {
-  const asanaUrlRegex = /https:\/\/app\.asana\.com\/[^\s<>"()]+/g;
+  const asanaUrlRegex = /https:\/\/app\.asana\.com\/[^\s<>"()]*[^\s<>"().,;:!?]/g;
   const matches = [...text.matchAll(asanaUrlRegex)];
   return matches.map((match) => match[0]);
 }

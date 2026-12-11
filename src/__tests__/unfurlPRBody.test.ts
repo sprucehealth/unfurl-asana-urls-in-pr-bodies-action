@@ -113,4 +113,16 @@ describe('unfurlPRBody', () => {
 
     expect(d.updateBody).toHaveBeenCalledWith(`[Task A](${URL_A}) [Task B](${URL_B})`);
   });
+
+  test('keeps trailing punctuation outside the link, for every URL on a line', async () => {
+    const d = setup([`QA ${URL_A}. And ${URL_B}, ok (${URL_A}).`], {
+      '789012': 'Task A',
+      '555555': 'Task B',
+    });
+    await unfurlPRBody(d);
+
+    expect(d.updateBody).toHaveBeenCalledWith(
+      `QA [Task A](${URL_A}). And [Task B](${URL_B}), ok ([Task A](${URL_A})).`
+    );
+  });
 });
