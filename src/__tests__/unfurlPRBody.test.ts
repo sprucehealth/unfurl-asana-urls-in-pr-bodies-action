@@ -90,4 +90,27 @@ describe('unfurlPRBody', () => {
     expect(d.updateBody).not.toHaveBeenCalled();
     expect(result.updated).toBe(false);
   });
+
+  test('does not corrupt a longer URL that starts with a cached URL', () => {
+    const longer = `${URL_A}9`;
+    const d = setup([URL_A, `${URL_A}\n${longer}`]);
+    return unfurlPRBody(d).then(() => {
+      expect(d.updateBody).toHaveBeenCalledWith(`[Task A](${URL_A})\n${longer}`);
+    });
+  });
+
+  test('unfurls every bare URL when several share a line', async () => {
+    const d = setup([`${URL_A} and ${URL_A}`]);
+    const result = await unfurlPRBody(d);
+
+    expect(d.updateBody).toHaveBeenCalledWith(`[Task A](${URL_A}) and [Task A](${URL_A})`);
+    expect(result.updatedCount).toBe(2);
+  });
+
+  test('unfurls two different bare URLs on one line', async () => {
+    const d = setup([`${URL_A} ${URL_B}`], { '789012': 'Task A', '555555': 'Task B' });
+    await unfurlPRBody(d);
+
+    expect(d.updateBody).toHaveBeenCalledWith(`[Task A](${URL_A}) [Task B](${URL_B})`);
+  });
 });

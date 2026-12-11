@@ -65,28 +65,17 @@ async function transformPRBody(body, fetchTaskTitle) {
         // We need to re-check what's in the line after above replacements
         const updatedLine = line;
         const markdownIndices = findMarkdownLinkIndices(updatedLine);
-        for (const [url, taskInfo] of taskInfoMap.entries()) {
-            let startIndex = 0;
-            let urlIndex;
-            // Find all occurrences of this URL in the line
-            while ((urlIndex = updatedLine.indexOf(url, startIndex)) !== -1) {
-                // Check if this URL is already within a markdown link
-                const isInMarkdownLink = markdownIndices.some((range) => urlIndex >= range.start && urlIndex + url.length <= range.end);
-                if (!isInMarkdownLink) {
-                    // This is a plain URL, convert it to a markdown link
-                    const newLink = `[${taskInfo.safeTitle}](${url})`;
-                    const before = updatedLine.substring(0, urlIndex);
-                    const after = updatedLine.substring(urlIndex + url.length);
-                    line = before + newLink + after;
-                    replacementCount++;
-                    // Update the search position for next iteration
-                    startIndex = urlIndex + newLink.length;
-                }
-                else {
-                    // Skip this occurrence and continue searching after it
-                    startIndex = urlIndex + url.length;
-                }
-            }
+        // Collect the exact URL spans on the line (a URL ends at whitespace or a bracket, so one URL
+        // that is a prefix of another is never matched inside it), then replace each span once, from
+        // right to left so earlier offsets stay valid.
+        const spans = [...updatedLine.matchAll(/https:\/\/app\.asana\.com\/[^\s<>"()]+/g)]
+            .map((match) => ({ url: match[0], start: match.index }))
+            .filter(({ url, start }) => taskInfoMap.has(url) &&
+            !markdownIndices.some((range) => start >= range.start && start + url.length <= range.end));
+        for (const { url, start } of spans.reverse()) {
+            const taskInfo = taskInfoMap.get(url);
+            line = `${line.substring(0, start)}[${taskInfo.safeTitle}](${url})${line.substring(start + url.length)}`;
+            replacementCount++;
         }
         // Update the line in the array
         lines[i] = line;
