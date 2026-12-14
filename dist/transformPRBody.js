@@ -68,11 +68,14 @@ async function transformPRBody(body, fetchTaskTitle) {
         // that is a prefix of another is never matched inside it), then replace each span once, from
         // right to left so earlier offsets stay valid.
         const spans = [
-            ...updatedLine.matchAll(/https:\/\/app\.asana\.com\/[^\s<>"()|]*[^\s<>"().,;:!?…|]/g),
+            ...updatedLine.matchAll(/https:\/\/app\.asana\.com\/(?:(?!,https:\/\/)[^\s<>"()|])*[^\s<>"().,;:!?…|]/g),
         ]
             .map((match) => ({ url: match[0], start: match.index }))
             .filter(({ url, start }) => taskInfoMap.has(url) &&
             updatedLine[start - 1] !== '<' &&
+            // After a backslash the `[` we would write is escaped, so the next run would not see a
+            // link and would wrap the URL again.
+            updatedLine[start - 1] !== '\\' &&
             !markdownIndices.some((range) => start >= range.start && start + url.length <= range.end));
         for (const { url, start } of spans.reverse()) {
             const taskInfo = taskInfoMap.get(url);
@@ -108,6 +111,21 @@ function findInlineLinks(line) {
         for (let j = i; j < line.length; j++) {
             if (line[j] === '\\') {
                 j++;
+            }
+            else if (line[j] === '`') {
+                // Brackets inside a code span are literal text, e.g. [Handle `[` in names](url).
+                let run = 1;
+                while (line[j + run] === '`') {
+                    run++;
+                }
+                const fence = '`'.repeat(run);
+                const close = line.indexOf(fence, j + run);
+                if (close === -1) {
+                    j += run - 1;
+                }
+                else {
+                    j = close + run - 1;
+                }
             }
             else if (line[j] === '[') {
                 depth++;
@@ -160,7 +178,15 @@ function findInlineLinks(line) {
 function sanitizeTitleForMarkdown(title) {
     // The body is processed line by line, so a newline in the title (Asana task names can end
     // with one) would split the link and get it wrapped again on the next edit.
-    return title.replace(/\s+/g, ' ').trim().replace(/\[/g, '(').replace(/\]/g, ')');
+    // Backslashes are escaped so a title ending in `\` cannot escape the closing `]`, and pipes so
+    // the link does not split a table cell.
+    return title
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/\[/g, '(')
+        .replace(/\]/g, ')')
+        .replace(/\\/g, '\\\\')
+        .replace(/\|/g, '\\|');
 }
 /**
  * Collects all Asana URLs from a text
@@ -168,7 +194,7 @@ function sanitizeTitleForMarkdown(title) {
  * @returns Array of Asana URLs
  */
 function collectAllAsanaUrls(text) {
-    const asanaUrlRegex = /https:\/\/app\.asana\.com\/[^\s<>"()|]*[^\s<>"().,;:!?…|]/g;
+    const asanaUrlRegex = /https:\/\/app\.asana\.com\/(?:(?!,https:\/\/)[^\s<>"()|])*[^\s<>"().,;:!?…|]/g;
     const matches = [...text.matchAll(asanaUrlRegex)];
     return matches.map((match) => match[0]);
 }
