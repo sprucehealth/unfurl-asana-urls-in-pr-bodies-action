@@ -201,4 +201,108 @@ TBD
     const second = await transformPRBody(result.body, mockFetchTaskTitle);
     expect(second.body).toBe(result.body);
   });
+
+  describe('links that must be left alone', () => {
+    const url = 'https://app.asana.com/1/7423375154038/project/1/task/1221112596140110';
+
+    test('leaves a link with nested brackets in its label untouched', async () => {
+      mockFetchTaskTitle.mockResolvedValue('Retention discount offer');
+      const input = `- [ ] QA: [Validate "[Web] Retention discount offer"](${url})`;
+      const result = await transformPRBody(input, mockFetchTaskTitle);
+
+      expect(result.body).toBe(input);
+    });
+
+    test('is stable on a second run for a nested-bracket link', async () => {
+      mockFetchTaskTitle.mockResolvedValue('[Web] Retention discount offer');
+      const input = `- [ ] QA: [Validate "[Web] Retention discount offer"](${url}) and ${url}`;
+      const once = await transformPRBody(input, mockFetchTaskTitle);
+
+      expect(once.body).toBe(
+        `- [ ] QA: [Validate "[Web] Retention discount offer"](${url}) and [(Web) Retention discount offer](${url})`
+      );
+      const twice = await transformPRBody(once.body, mockFetchTaskTitle);
+      expect(twice.body).toBe(once.body);
+    });
+
+    test('never rewrites a reference definition', async () => {
+      mockFetchTaskTitle.mockResolvedValue('Title');
+      const input = `Implements [the task][t].\n\n[t]: ${url}`;
+      const result = await transformPRBody(input, mockFetchTaskTitle);
+
+      expect(result.body).toBe(input);
+    });
+
+    test('does not wrap a URL inside angle brackets', async () => {
+      mockFetchTaskTitle.mockResolvedValue('Title');
+      const input = `See <${url}>`;
+      const result = await transformPRBody(input, mockFetchTaskTitle);
+
+      expect(result.body).toBe(input);
+    });
+  });
+
+  describe('URL boundaries', () => {
+    const urlA = 'https://app.asana.com/0/123456/111111';
+    const urlB = 'https://app.asana.com/0/123456/222222';
+
+    test('treats compact table cells as separate URLs', async () => {
+      mockFetchTaskTitle.mockImplementation(async (id: string) => `Task ${id}`);
+      const result = await transformPRBody(`|${urlA}|${urlB}|`, mockFetchTaskTitle);
+
+      expect(result.body).toBe(`|[Task 111111](${urlA})|[Task 222222](${urlB})|`);
+    });
+
+    test('keeps a trailing ellipsis out of the link', async () => {
+      mockFetchTaskTitle.mockResolvedValue('Title');
+      const result = await transformPRBody(`see ${urlA}…`, mockFetchTaskTitle);
+
+      expect(result.body).toBe(`see [Title](${urlA})…`);
+    });
+
+    test('splits two task URLs joined by a comma', async () => {
+      mockFetchTaskTitle.mockImplementation(async (id: string) => `Task ${id}`);
+      const result = await transformPRBody(`${urlA},${urlB}`, mockFetchTaskTitle);
+
+      expect(result.body).toBe(`[Task 111111](${urlA}),[Task 222222](${urlB})`);
+    });
+
+    test('leaves a URL right after a backslash alone', async () => {
+      mockFetchTaskTitle.mockResolvedValue('Title');
+      const input = `path\\${urlA}`;
+      const result = await transformPRBody(input, mockFetchTaskTitle);
+
+      expect(result.body).toBe(input);
+    });
+  });
+
+  describe('titles and labels with markdown characters', () => {
+    const url = 'https://app.asana.com/0/123456/333333';
+
+    test('keeps a link whose label has a bracket inside a code span', async () => {
+      mockFetchTaskTitle.mockResolvedValue('Task');
+      const input = `[Handle \`[\` in names](${url})`;
+      const result = await transformPRBody(input, mockFetchTaskTitle);
+
+      expect(result.body).toBe(input);
+    });
+
+    test('escapes a backslash at the end of a title and is stable on a second run', async () => {
+      mockFetchTaskTitle.mockResolvedValue('Fix C:\\Users\\');
+      const once = await transformPRBody(`- [ ] ${url}`, mockFetchTaskTitle);
+
+      expect(once.body).toBe(`- [ ] [Fix C:\\\\Users\\\\](${url})`);
+      const twice = await transformPRBody(once.body, mockFetchTaskTitle);
+      expect(twice.body).toBe(once.body);
+    });
+
+    test('escapes a pipe in a title so a table cell is not split', async () => {
+      mockFetchTaskTitle.mockResolvedValue('Sales | Analytics');
+      const once = await transformPRBody(`| ${url} |`, mockFetchTaskTitle);
+
+      expect(once.body).toBe(`| [Sales \\| Analytics](${url}) |`);
+      const twice = await transformPRBody(once.body, mockFetchTaskTitle);
+      expect(twice.body).toBe(once.body);
+    });
+  });
 });

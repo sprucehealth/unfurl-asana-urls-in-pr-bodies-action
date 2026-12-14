@@ -2,7 +2,7 @@ import * as core from '@actions/core';
 import * as github from '@actions/github';
 import { Octokit } from '@octokit/rest';
 import * as asana from 'asana';
-import { transformPRBody } from './transformPRBody';
+import { unfurlPRBody } from './unfurlPRBody';
 
 /**
  * Main function to unfurl Asana URLs in PR bodies
@@ -34,15 +34,8 @@ export async function unfurlAsanaUrls(): Promise<void> {
 
     core.info(`🔍 Processing PR #${prNumber}`);
 
-    // Get PR data
-    const { data: pullRequest } = await octokit.pulls.get({
-      owner: github.context.repo.owner,
-      repo: github.context.repo.repo,
-      pull_number: prNumber,
-    });
-
-    const originalBody = pullRequest.body || '';
-    core.debug(`Original PR body length: ${originalBody.length} characters`);
+    const owner = github.context.repo.owner;
+    const repo = github.context.repo.repo;
 
     // Function to fetch task title from Asana
     const fetchTaskTitle = async (taskId: string): Promise<string> => {
@@ -53,28 +46,19 @@ export async function unfurlAsanaUrls(): Promise<void> {
       return taskTitle;
     };
 
-    // Transform the PR body
-    const {
-      body: updatedBody,
-      changesApplied,
-      updatedCount,
-    } = await transformPRBody(originalBody, fetchTaskTitle);
+    const { updated, updatedCount } = await unfurlPRBody({
+      getBody: async () => {
+        const { data } = await octokit.pulls.get({ owner, repo, pull_number: prNumber });
+        return data.body || '';
+      },
+      updateBody: async (body) => {
+        await octokit.pulls.update({ owner, repo, pull_number: prNumber, body });
+      },
+      fetchTaskTitle,
+    });
 
-    // If changes were made, update the PR
-    if (changesApplied) {
-      core.info(
-        `🔄 PR body has been modified with ${updatedCount} Asana link updates, updating...`
-      );
-
-      // Update the PR body
-      await octokit.pulls.update({
-        owner: github.context.repo.owner,
-        repo: github.context.repo.repo,
-        pull_number: prNumber,
-        body: updatedBody,
-      });
-
-      core.info(`✅ Successfully updated PR #${prNumber} with enhanced Asana links`);
+    if (updated) {
+      core.info(`✅ Successfully updated PR #${prNumber} with ${updatedCount} Asana link updates`);
       core.setOutput('updated', 'true');
       core.setOutput('updatedCount', updatedCount.toString());
     } else {

@@ -28,7 +28,7 @@ const core = __importStar(require("@actions/core"));
 const github = __importStar(require("@actions/github"));
 const rest_1 = require("@octokit/rest");
 const asana = __importStar(require("asana"));
-const transformPRBody_1 = require("./transformPRBody");
+const unfurlPRBody_1 = require("./unfurlPRBody");
 /**
  * Main function to unfurl Asana URLs in PR bodies
  */
@@ -52,14 +52,8 @@ async function unfurlAsanaUrls() {
             return;
         }
         core.info(`🔍 Processing PR #${prNumber}`);
-        // Get PR data
-        const { data: pullRequest } = await octokit.pulls.get({
-            owner: github.context.repo.owner,
-            repo: github.context.repo.repo,
-            pull_number: prNumber,
-        });
-        const originalBody = pullRequest.body || '';
-        core.debug(`Original PR body length: ${originalBody.length} characters`);
+        const owner = github.context.repo.owner;
+        const repo = github.context.repo.repo;
         // Function to fetch task title from Asana
         const fetchTaskTitle = async (taskId) => {
             core.debug(`Fetching Asana task details for task ID: ${taskId}`);
@@ -68,19 +62,18 @@ async function unfurlAsanaUrls() {
             core.info(`📝 Task ${taskId} title: "${taskTitle}"`);
             return taskTitle;
         };
-        // Transform the PR body
-        const { body: updatedBody, changesApplied, updatedCount, } = await (0, transformPRBody_1.transformPRBody)(originalBody, fetchTaskTitle);
-        // If changes were made, update the PR
-        if (changesApplied) {
-            core.info(`🔄 PR body has been modified with ${updatedCount} Asana link updates, updating...`);
-            // Update the PR body
-            await octokit.pulls.update({
-                owner: github.context.repo.owner,
-                repo: github.context.repo.repo,
-                pull_number: prNumber,
-                body: updatedBody,
-            });
-            core.info(`✅ Successfully updated PR #${prNumber} with enhanced Asana links`);
+        const { updated, updatedCount } = await (0, unfurlPRBody_1.unfurlPRBody)({
+            getBody: async () => {
+                const { data } = await octokit.pulls.get({ owner, repo, pull_number: prNumber });
+                return data.body || '';
+            },
+            updateBody: async (body) => {
+                await octokit.pulls.update({ owner, repo, pull_number: prNumber, body });
+            },
+            fetchTaskTitle,
+        });
+        if (updated) {
+            core.info(`✅ Successfully updated PR #${prNumber} with ${updatedCount} Asana link updates`);
             core.setOutput('updated', 'true');
             core.setOutput('updatedCount', updatedCount.toString());
         }
